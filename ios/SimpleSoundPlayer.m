@@ -1,8 +1,11 @@
 #import "SimpleSoundPlayer.h"
+#import <UIKit/UIKit.h>
 
 @implementation SimpleSoundPlayer
 {
     AVAudioPlayer *_currentPlayer;
+    AVAudioPlayer *_notificationPlayer;
+    NSInteger _notificationGeneration;
     NSMutableArray<AVAudioPlayer *> *_activePlayers; // Tüm aktif player'ları takip et
 }
 
@@ -58,6 +61,84 @@ RCT_EXPORT_METHOD(playSoundWithVolumeAndCacheAndLoop:(NSString *)fileName
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
     [self playSoundWithVolume:fileName volume:volume cacheDuration:cacheDurationSeconds loopCount:loopCount resolver:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(stopNotificationSound:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+    @synchronized(self) {
+        _notificationGeneration++;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [_notificationPlayer stop];
+        _notificationPlayer = nil;
+        resolve(@{@"success": @YES});
+    });
+}
+
+// Bildirim sesi sessiz anahtarına uyar; indirme ana arayüzü bekletmez.
+RCT_EXPORT_METHOD(playNotificationSound:(NSString *)fileName
+                  volume:(float)volume
+                  cacheDuration:(NSInteger)cacheDurationSeconds
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+    __block NSInteger generation;
+    @synchronized(self) {
+        generation = ++_notificationGeneration;
+    }
+    NSURL *url = [NSURL URLWithString:fileName];
+    NSString *scheme = url.scheme.lowercaseString;
+    if (![scheme isEqualToString:@"https"] && ![scheme isEqualToString:@"http"]) {
+        reject(@"INVALID_URL", @"Invalid notification sound URL", nil);
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSData *cached = [self getCachedAudioData:fileName cacheDuration:cacheDurationSeconds];
+        void (^playData)(NSData *) = ^(NSData *data) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                BOOL cancelled;
+                @synchronized(self) {
+                    cancelled = generation != _notificationGeneration;
+                }
+                if (cancelled || [UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+                    resolve(@{@"success": @NO});
+                    return;
+                }
+                NSError *error = nil;
+                AVAudioSession *session = [AVAudioSession sharedInstance];
+                if (![session setCategory:AVAudioSessionCategoryAmbient error:&error] || ![session setActive:YES error:&error]) {
+                    reject(@"SESSION_ERROR", @"Notification audio unavailable", error);
+                    return;
+                }
+                [_notificationPlayer stop];
+                _notificationPlayer = [[AVAudioPlayer alloc] initWithData:data error:&error];
+                if (error || !_notificationPlayer) {
+                    reject(@"PLAYBACK_ERROR", @"Notification audio unavailable", error);
+                    return;
+                }
+                _notificationPlayer.volume = MAX(0.0f, MIN(1.0f, volume));
+                _notificationPlayer.numberOfLoops = 0;
+                BOOL played = [_notificationPlayer play];
+                resolve(@{@"success": @(played)});
+            });
+        };
+        if (cached) {
+            playData(cached);
+            return;
+        }
+        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+        request.timeoutInterval = 10;
+        [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            NSInteger status = [(NSHTTPURLResponse *)response statusCode];
+            if (error || !data.length || status < 200 || status >= 300) {
+                reject(@"DOWNLOAD_ERROR", @"Notification audio unavailable", error);
+                return;
+            }
+            [self cacheAudioData:data forURL:fileName];
+            playData(data);
+        }] resume];
+    });
 }
 
 // Ana ses çalma fonksiyonu (internal)

@@ -15,6 +15,7 @@
 - ✅ **Event System**: Listen to playback completion and errors
 - ✅ **Options Pattern**: Clean API with options object
 - ✅ **Stop Control**: Stop playback at any time
+- ✅ **Notification Chime**: `playNotificationSound` respects silent/DND and does not duck music
 - ✅ **TypeScript Ready**: Full TypeScript support included
 - ✅ **Zero Dependencies**: No external libraries required
 - ✅ **Auto Linking**: Works out of the box with React Native 0.60+
@@ -71,6 +72,10 @@ SimpleSoundPlayer.playSoundWithVolumeAndCacheAndLoop('ambient.mp3', 0.5, 3600, -
 
 // 🛑 Stop Playback - Stop currently playing sound
 await SimpleSoundPlayer.stop();
+
+// 🔔 Notification chime — silent switch / DND / ringer; unlike playSound
+await SimpleSoundPlayer.playNotificationSound('https://example.com/chime.mp3', 0.2, 86400);
+await SimpleSoundPlayer.stopNotificationSound();
 
 // 🎯 Options Pattern - Clean and flexible API
 SimpleSoundPlayer.play({
@@ -566,6 +571,30 @@ const subscription = SimpleSoundPlayer.addEventListener('onSoundComplete', handl
 SimpleSoundPlayer.removeEventListener(subscription);
 ```
 
+### `playNotificationSound(fileName, volume?, cacheDurationSeconds?)`
+Plays a remote HTTP(S) chime on the **notification** audio route. Unlike `playSound`, this respects the iOS silent switch, Android ringer/DND, and only plays while the app is in the foreground. It does not switch the session to media playback, so background music is not ducked.
+
+**Parameters:**
+- `fileName` (string): HTTP or HTTPS URL of the chime
+- `volume` (number, optional): Volume level (0.0 - 1.0), default: `0.2`
+- `cacheDurationSeconds` (number, optional): Cache duration in seconds, default: `86400`
+
+**Returns:** `Promise<{success: boolean}>` — `success: false` if silent/DND/background cancelled playback. Older native binaries that lack this method also resolve `{success: false}`.
+
+**Example:**
+```javascript
+await SimpleSoundPlayer.playNotificationSound(
+  'https://example.com/system.mp3',
+  0.2,
+  86400
+);
+```
+
+### `stopNotificationSound()`
+Cancels an in-flight notification download/playback without stopping `playSound` media.
+
+**Returns:** `Promise<{success: boolean}>`
+
 ### `stop()`
 Stops the currently playing sound immediately.
 
@@ -680,6 +709,7 @@ await SimpleSoundPlayer.play({
 | Loop Support | ✅ | ✅ | Infinite, fixed, or once |
 | Event System | ✅ | ✅ | Complete and error events |
 | Stop Control | ✅ | ✅ | Stop playback anytime |
+| Notification Chime | ✅ | ✅ | Silent/DND, foreground only |
 | TypeScript | ✅ | ✅ | Full type definitions |
 
 ---

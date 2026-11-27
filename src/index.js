@@ -32,6 +32,19 @@ export function playSoundWithVolumeAndCacheAndLoop(fileName, volume, cacheDurati
   return SimpleSoundPlayer.playSoundWithVolumeAndCacheAndLoop(fileName, volume, cacheDurationSeconds, loopCount);
 }
 
+export function stopNotificationSound() {
+  return typeof SimpleSoundPlayer.stopNotificationSound === 'function'
+    ? SimpleSoundPlayer.stopNotificationSound()
+    : Promise.resolve({success: false});
+}
+
+// Notification chime: silent switch / DND / ringer. Falls back if native is older.
+export function playNotificationSound(fileName, volume = 0.2, cacheDurationSeconds = 86400) {
+  return typeof SimpleSoundPlayer.playNotificationSound === 'function'
+    ? SimpleSoundPlayer.playNotificationSound(fileName, volume, cacheDurationSeconds)
+    : Promise.resolve({success: false});
+}
+
 // Options object ile ses çalma (dağıtıcı fonksiyon)
 // options: { fileName, volume?, cacheDurationSeconds?, loopCount?, onComplete?, onError? }
 export function play(options) {
@@ -100,6 +113,8 @@ export function stop() {
 }
 
 export default {
+  playNotificationSound,
+  stopNotificationSound,
   playSound,
   playSoundWithVolume,
   playSoundWithVolumeAndCache,

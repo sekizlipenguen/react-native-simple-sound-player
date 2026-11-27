@@ -1,8 +1,13 @@
 package com.sekizlipenguen.simplesoundplayer;
 
+import android.app.NotificationManager;
 import android.content.Context;
-import android.media.MediaPlayer;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import com.facebook.react.bridge.ReactApplicationContext;
@@ -11,6 +16,7 @@ import com.facebook.react.bridge.ReactMethod;
 import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.bridge.Arguments;
+import com.facebook.react.common.LifecycleState;
 import com.facebook.react.modules.core.DeviceEventManagerModule;
 
 import java.io.IOException;
@@ -21,10 +27,13 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class SimpleSoundPlayerModule extends ReactContextBaseJavaModule {
     public static final String NAME = "SimpleSoundPlayer";
     private final ReactApplicationContext reactContext;
+    private final AtomicInteger notificationGeneration = new AtomicInteger();
+    private MediaPlayer notificationPlayer;
     private MediaPlayer currentMediaPlayer; // Mevcut çalan MediaPlayer'ı sakla
 
     public SimpleSoundPlayerModule(ReactApplicationContext reactContext) {
@@ -62,6 +71,121 @@ public class SimpleSoundPlayerModule extends ReactContextBaseJavaModule {
     @ReactMethod
     public void playSoundWithVolumeAndCacheAndLoop(String fileName, float volume, int cacheDurationSeconds, int loopCount, Promise promise) {
         playSoundWithVolumeInternal(fileName, volume, cacheDurationSeconds, loopCount, promise);
+    }
+
+    @ReactMethod
+    public void stopNotificationSound(Promise promise) {
+        notificationGeneration.incrementAndGet();
+        new Handler(Looper.getMainLooper()).post(() -> {
+            releaseNotificationPlayer();
+            WritableMap result = Arguments.createMap();
+            result.putBoolean("success", true);
+            promise.resolve(result);
+        });
+    }
+
+    // Bildirim kanalı; sessiz / DND / ringer ve yalnızca ön plan.
+    private boolean canPlayNotification() {
+        AudioManager audio = (AudioManager) reactContext.getSystemService(Context.AUDIO_SERVICE);
+        if (reactContext.getLifecycleState() != LifecycleState.RESUMED
+            || audio == null
+            || audio.getRingerMode() != AudioManager.RINGER_MODE_NORMAL
+            || audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION) == 0) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            NotificationManager notifications = (NotificationManager) reactContext.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (notifications == null
+                || notifications.getCurrentInterruptionFilter() != NotificationManager.INTERRUPTION_FILTER_ALL) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void releaseNotificationPlayer() {
+        if (notificationPlayer != null) {
+            try {
+                notificationPlayer.release();
+            } catch (Exception e) {
+                // Ignore
+            }
+            notificationPlayer = null;
+        }
+    }
+
+    private void resolveNotification(Promise promise, boolean success) {
+        WritableMap result = Arguments.createMap();
+        result.putBoolean("success", success);
+        promise.resolve(result);
+    }
+
+    @ReactMethod
+    public void playNotificationSound(String fileName, float volume, int cacheDurationSeconds, Promise promise) {
+        final int generation = notificationGeneration.incrementAndGet();
+        if (!canPlayNotification()) {
+            resolveNotification(promise, false);
+            return;
+        }
+        if (fileName == null || (!fileName.startsWith("https://") && !fileName.startsWith("http://"))) {
+            promise.reject("INVALID_URL", "Invalid notification sound URL");
+            return;
+        }
+        new Thread(() -> {
+            String cached = getCachedFilePath(fileName, cacheDurationSeconds);
+            final String path = cached != null ? cached : downloadAndCacheFile(fileName);
+            if (path == null) {
+                promise.reject("DOWNLOAD_ERROR", "Notification audio unavailable");
+                return;
+            }
+            new Handler(Looper.getMainLooper()).post(() -> {
+                if (generation != notificationGeneration.get() || !canPlayNotification()) {
+                    resolveNotification(promise, false);
+                    return;
+                }
+                try {
+                    releaseNotificationPlayer();
+                    MediaPlayer player = new MediaPlayer();
+                    notificationPlayer = player;
+                    player.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build());
+                    player.setDataSource(path);
+                    float clamped = Math.max(0f, Math.min(1f, volume));
+                    player.setVolume(clamped, clamped);
+                    player.setOnPreparedListener(mp -> {
+                        if (generation == notificationGeneration.get() && canPlayNotification()) {
+                            mp.start();
+                            resolveNotification(promise, true);
+                        } else {
+                            mp.release();
+                            if (notificationPlayer == mp) {
+                                notificationPlayer = null;
+                            }
+                            resolveNotification(promise, false);
+                        }
+                    });
+                    player.setOnCompletionListener(mp -> {
+                        mp.release();
+                        if (notificationPlayer == mp) {
+                            notificationPlayer = null;
+                        }
+                    });
+                    player.setOnErrorListener((mp, what, extra) -> {
+                        mp.release();
+                        if (notificationPlayer == mp) {
+                            notificationPlayer = null;
+                        }
+                        promise.reject("PLAYBACK_ERROR", "Notification audio unavailable");
+                        return true;
+                    });
+                    player.prepareAsync();
+                } catch (Exception error) {
+                    promise.reject("PLAYBACK_ERROR", "Notification audio unavailable", error);
+                }
+            });
+        }, "NotificationSound").start();
     }
 
     @ReactMethod

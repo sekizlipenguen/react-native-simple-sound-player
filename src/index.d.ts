@@ -24,6 +24,8 @@ export function playSound(fileName: string): Promise<{success: boolean; fileName
 export function playSoundWithVolume(fileName: string, volume: number): Promise<{success: boolean; fileName: string; volume: number}>;
 export function playSoundWithVolumeAndCache(fileName: string, volume: number, cacheDurationSeconds: number): Promise<{success: boolean; fileName: string; volume: number}>;
 export function playSoundWithVolumeAndCacheAndLoop(fileName: string, volume: number, cacheDurationSeconds: number, loopCount: number): Promise<{success: boolean; fileName: string; volume: number}>;
+export function playNotificationSound(fileName: string, volume?: number, cacheDurationSeconds?: number): Promise<{success: boolean}>;
+export function stopNotificationSound(): Promise<{success: boolean}>;
 export function play(options: PlayOptions): Promise<{success: boolean; fileName: string; volume: number}>;
 export function stop(): Promise<{success: boolean}>;
 export function addEventListener(eventName: 'onSoundComplete' | 'onSoundError', handler: (event: SoundCompleteEvent | SoundErrorEvent) => void): {remove: () => void};
